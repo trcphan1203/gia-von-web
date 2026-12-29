@@ -212,7 +212,7 @@ const putItems = (db, rows) =>
     .bind(JSON.stringify(rows));
 
 const cleanLot = (b) => ({
-  date: text(b?.date, 10), tax: b?.tax, vat: b?.vat ?? null, logistic: b?.logistic, alloc: b?.alloc, note: text(b?.note, 500),
+  source: b?.source === "TQ" ? "TQ" : "NK", date: text(b?.date, 10), tax: b?.tax, vat: b?.vat ?? null, logistic: b?.logistic, alloc: b?.alloc, note: text(b?.note, 500),
   items: (Array.isArray(b?.items) ? b.items : []).map((it) => ({
     product_id: text(it?.product_id), qty: it?.qty, price: it?.price, currency: it?.currency, fx: it?.fx,
     orig_name: text(it?.orig_name), orig_cost: typeof it?.orig_cost === "number" ? it.orig_cost : null, use_sheet: it?.use_sheet ? 1 : 0,
@@ -238,10 +238,10 @@ async function saveLot(db, id, body, user, log) {
     if ((old.updated_at ?? null) !== (body.updated_at ?? null)) throw new Fail(409, "Người khác vừa sửa lô này. Tải lại trang để xem bản mới.");
   }
   const head = isNew
-    ? db.prepare("INSERT INTO lots(date,tax,vat,logistic,alloc,note,updated_by,updated_at,id,seq) SELECT ?,?,?,?,?,?,?,?,?,coalesce(max(seq),0)+1 FROM lots")
-    : db.prepare("UPDATE lots SET date=?,tax=?,vat=?,logistic=?,alloc=?,note=?,updated_by=?,updated_at=? WHERE id=?");
+    ? db.prepare("INSERT INTO lots(source,date,tax,vat,logistic,alloc,note,updated_by,updated_at,id,seq) SELECT ?,?,?,?,?,?,?,?,?,?,coalesce(max(seq),0)+1 FROM lots")
+    : db.prepare("UPDATE lots SET source=?,date=?,tax=?,vat=?,logistic=?,alloc=?,note=?,updated_by=?,updated_at=? WHERE id=?");
   await db.batch([
-    head.bind(lot.date, lot.tax, lot.vat, lot.logistic, lot.alloc, lot.note, user.name, t, id),
+    head.bind(lot.source, lot.date, lot.tax, lot.vat, lot.logistic, lot.alloc, lot.note, user.name, t, id),
     db.prepare("DELETE FROM items WHERE lot_id=?").bind(id),
     putItems(db, lot.items.map((x, pos) => ({ ...x, id: crypto.randomUUID(), lot_id: id, pos }))),
     log(isNew ? "thêm lô" : "sửa lô", { id, ...lot }),
@@ -257,7 +257,7 @@ async function importAll(db, d, log) {
   const known = new Set(products.map((p) => p.id));
   const items = [];
   const lots = d.lots.map((x, i) => {
-    const lot = { ...cleanLot(x), id: text(x.id), source: x.source === "TQ" ? "TQ" : "NK", seq: Number(x.seq) || i + 1 };
+    const lot = { ...cleanLot(x), id: text(x.id), seq: Number(x.seq) || i + 1 };
     check(lot);
     lot.items.forEach((it, pos) => {
       if (!known.has(it.product_id)) throw new Fail(400, `Lô ${lot.id} trỏ tới sản phẩm không có`);

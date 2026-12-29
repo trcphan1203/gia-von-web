@@ -65,7 +65,7 @@ export async function api(method, path, body) {
     if (old && (old.updated_at ?? null) !== (body.updated_at ?? null)) fail("Người khác vừa sửa lô này. Bấm Huỷ sửa rồi mở lại để xem bản mới.");
     const key = id || crypto.randomUUID();
     const lot = {
-      source: old?.source || "NK", seq: old?.seq ?? Math.max(0, ...cur.lots.map((l) => l.seq)) + 1, date: body.date, tax: body.tax, vat: body.vat ?? null,
+      source: body.source === "TQ" ? "TQ" : "NK", seq: old?.seq ?? Math.max(0, ...cur.lots.map((l) => l.seq)) + 1, date: body.date, tax: body.tax, vat: body.vat ?? null,
       logistic: body.logistic, alloc: body.alloc, note: text(body.note, 500), updated_at: Date.now(),
       items: body.items.map((i) => ({ product_id: i.product_id, qty: i.qty, price: i.price, currency: i.currency, fx: i.fx, orig_name: text(i.orig_name), orig_cost: i.orig_cost ?? null, use_sheet: i.use_sheet ? 1 : 0 })),
     };

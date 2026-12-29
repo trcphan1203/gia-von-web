@@ -49,6 +49,9 @@ th,td{padding:8px 10px;border-bottom:1px solid var(--line);text-align:left;verti
 th{color:var(--mute)}td.r,th.r{text-align:right;white-space:nowrap}
 .note{border-radius:8px;padding:8px 12px;font-size:14px;background:var(--warn-bg);color:var(--warn)}
 .note.bad{background:var(--bad-bg);color:var(--bad)}
+.seg{display:flex;gap:8px;flex-wrap:wrap}.seg button{background:var(--card);border:1px solid var(--line);border-radius:8px;min-height:44px;padding:8px 18px}
+.seg button[aria-pressed=true]{background:var(--act);border-color:var(--act);color:var(--act-ink);font-weight:600}
+.both{display:flex;flex-wrap:wrap;gap:4px 24px;padding:0 16px 12px;font-size:14px}
 /* nhập lô */
 .line{display:grid;gap:10px;grid-template-columns:minmax(0,1fr) 110px 150px 100px 110px 150px 44px;align-items:start;padding:12px 0;border-top:1px solid var(--line)}
 .line .out{padding-top:26px;text-align:right}.line .out b{display:block;font-size:18px}

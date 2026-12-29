@@ -3,7 +3,7 @@ import { api, isDemo, onClaude, saveFile, watch, keep } from "./api.js";
 
 const $ = (s, el = document) => el.querySelector(s);
 const root = $("#app");
-let data, stats, index, tab = "tra", q = "", open = null, draft = null, lotFilter = "", lotOnly = "", prodFilter = "", prodOnly = false;
+let data, stats, bySrc, index, tab = "tra", q = "", src = "", open = null, draft = null, lotFilter = "", lotOnly = "", prodFilter = "", prodOnly = false;
 
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 const vnd = (n) => (n == null || !Number.isFinite(n) ? "–" : Math.round(n).toLocaleString("vi-VN") + "đ");
@@ -12,6 +12,7 @@ const pct = (n) => (n * 100).toLocaleString("vi-VN", { maximumFractionDigits: 1 
 const day = (d) => (d ? d.split("-").reverse().join("/") : "chưa rõ ngày");
 const today = () => { const d = new Date(); return new Date(d - d.getTimezoneOffset() * 6e4).toISOString().slice(0, 10); };
 const ALLOC = { value: "Theo giá trị hàng", qty: "Theo số lượng", equal: "Chia đều theo mã" };
+const SRC = { NK: "Hàng NK", TQ: "Hàng TQ" };
 const CUR = { VND: "VNĐ", CNY: "Tệ", USD: "USD" };
 const canEdit = () => data.me.role !== "viewer";
 const isAdmin = () => data.me.role === "admin";
@@ -37,6 +38,8 @@ async function load() {
 function prepare() {
   data.products.sort((a, b) => a.name.localeCompare(b.name, "vi"));
   stats = buildStats(data); index = buildIndex(data, stats);
+  bySrc = { "": stats };
+  for (const k in SRC) bySrc[k] = buildStats({ ...data, lots: data.lots.filter((l) => l.source === k) });
 }
 const fatal = (e) => {
   root.innerHTML = `<div class="login card"><h1>Chưa tải được dữ liệu</h1><p>${esc(e.message)}</p><button class="btn main" id="again">Thử lại</button></div>`;
@@ -69,7 +72,14 @@ function render() {
 
 /* ---------- Tra giá ---------- */
 function viewSearch(v) {
-  v.innerHTML = `<h1 hidden>Tra giá vốn</h1><input class="q" type="search" aria-label="Tên sản phẩm" placeholder="Gõ tên hàng, ví dụ: nexus đen" value="${esc(q)}" autocomplete="off"><div id="out"></div>`;
+  v.innerHTML = `<h1 hidden>Tra giá vốn</h1><input class="q" type="search" aria-label="Tên sản phẩm" placeholder="Gõ tên hàng, ví dụ: nexus đen" value="${esc(q)}" autocomplete="off">
+    <div class="seg" role="group" aria-label="Loại hàng">${[["", "Tất cả"], ...Object.entries(SRC)].map(([k, t]) => `<button data-s="${k}" aria-pressed="${k === src}">${t}</button>`).join("")}</div><div id="out"></div>`;
+  $(".seg", v).onclick = (e) => {
+    if (e.target.dataset.s == null) return;
+    src = e.target.dataset.s; open = null;
+    v.querySelectorAll("[data-s]").forEach((b) => b.setAttribute("aria-pressed", b.dataset.s === src));
+    results();
+  };
   const inp = $(".q", v);
   inp.oninput = () => { q = inp.value; open = null; results(); };
   if (matchMedia("(hover:hover)").matches) inp.focus();
@@ -80,19 +90,25 @@ function viewSearch(v) {
   results();
 }
 function results() {
-  const typed = q.trim();
-  let ids = search(index, q);
-  if (!typed) ids = [...ids].sort((a, b) => (stats.get(b).latest?.lot.date || "").localeCompare(stats.get(a).latest?.lot.date || ""));
-  if (!ids.length) { $("#out").innerHTML = `<div class="card"><b>Không thấy “${esc(typed)}”</b><p class="mute">Thử gõ ngắn hơn, hoặc thêm tên gọi này cho sản phẩm ở mục Sản phẩm.</p></div>`; return; }
-  $("#out").innerHTML = `<p class="sm mute" style="margin-bottom:8px">${typed ? `${ids.length} sản phẩm` : "Hàng về gần đây"}</p><div class="res">${ids.slice(0, typed ? 60 : 15).map((id, i) => hit(id, typed && i === 0)).join("")}</div>`;
+  const typed = q.trim(), st = bySrc[src];
+  let ids = search(index, q).filter((id) => !src || st.get(id).latest);
+  const at = (id) => st.get(id).latest?.lot;
+  if (!typed) ids = [...ids].sort((a, b) => (at(b)?.date || "").localeCompare(at(a)?.date || "") || (at(b)?.seq || 0) - (at(a)?.seq || 0));
+  if (!ids.length) { $("#out").innerHTML = `<div class="card"><b>Không thấy “${esc(typed)}”${src ? ` trong ${SRC[src]}` : ""}</b><p class="mute">Thử gõ ngắn hơn, hoặc thêm tên gọi này cho sản phẩm ở mục Sản phẩm.</p></div>`; return; }
+  $("#out").innerHTML = `<p class="sm mute" style="margin-bottom:8px">${typed ? `${ids.length} sản phẩm` : src ? `${ids.length} sản phẩm ${SRC[src]}, mới nhất trước` : "Hàng về gần đây"}</p><div class="res">${ids.slice(0, typed || src ? 100 : 15).map((id, i) => hit(id, typed && i === 0)).join("")}</div>`;
 }
 function hit(id, first) {
-  const p = prod(id), s = stats.get(id), l = s.latest, isOpen = open === id;
+  const p = prod(id), s = bySrc[src].get(id), l = s.latest, isOpen = open === id;
   if (!l) return `<div><div class="hit"><span class="n">${esc(p.name)}</span><span class="d">Chưa có lô nào</span></div></div>`;
   const avg = data.settings.headline === "avg";
   return `<div class="${first ? "top1" : ""}"><button class="hit" data-p="${id}" aria-expanded="${isOpen}">
     <span class="n">${esc(p.name)}</span><span class="p">${vnd(avg ? s.avg : l.unit)}</span>
-    <span class="d">${esc(p.code)}${p.code ? " · " : ""}${avg ? `bình quân ${s.rows.length} lô · lô mới nhất ${vnd(l.unit)}` : `lô ${day(l.lot.date)} · trước phí ${vnd(l.before)} · thuế phí ${pct(l.pct)}`}</span></button>${isOpen || first ? detail(p, s, isOpen) : ""}</div>`;
+    <span class="d">${esc(p.code)}${p.code ? " · " : ""}${avg ? `bình quân ${s.rows.length} lô · lô mới nhất ${vnd(l.unit)}` : `${SRC[l.lot.source]} · lô ${day(l.lot.date)} · trước phí ${vnd(l.before)} · thuế phí ${pct(l.pct)}`}</span></button>${src ? "" : both(id)}${isOpen || first ? detail(p, s, isOpen) : ""}</div>`;
+}
+// Sản phẩm có ở cả hai loại hàng: hiện giá vốn mới nhất của từng bên
+function both(id) {
+  const rows = Object.keys(SRC).map((k) => [k, bySrc[k].get(id).latest]);
+  return rows.every(([, r]) => r) ? `<p class="both">${rows.map(([k, r]) => `<span>${SRC[k]} <b>${vnd(r.unit)}</b> <span class="mute">${r.lot.date ? "lô " + day(r.lot.date) : "lô cuối trong sheet"}</span></span>`).join("")}</p>` : "";
 }
 function detail(p, s, full) {
   const u = s.rows.map((r) => r.unit);
@@ -103,17 +119,18 @@ function detail(p, s, full) {
   if (/^Cần xác nhận/.test(s.latest.lot.note)) warn.push("Lô mới nhất: " + s.latest.lot.note);
   return `<div class="more"><div class="facts"><div><span>Bình quân ${s.rows.length} lô</span><b>${vnd(s.avg)}</b></div><div><span>Thấp nhất</span><b>${vnd(Math.min(...u))}</b></div><div><span>Cao nhất</span><b>${vnd(Math.max(...u))}</b></div></div>
     ${warn.map((w) => `<p class="note">${esc(w)}</p>`).join("")}
-    ${full ? `<div class="scroll"><table><thead><tr><th>Ngày nhập</th><th class="r">SL</th><th class="r">Trước phí</th><th class="r">Thuế phí</th><th class="r">Giá vốn</th><th>Ghi trong lô</th></tr></thead><tbody>
-    ${s.rows.map((r) => `<tr><td>${day(r.lot.date)}</td><td class="r">${nf(r.qty)}</td><td class="r">${vnd(r.before)}</td><td class="r">${pct(r.pct)}</td><td class="r"><b>${vnd(r.unit)}</b></td><td>${esc(r.orig_name)}${r.lot.note ? `<div class="mute">${esc(r.lot.note)}</div>` : ""}</td></tr>`).join("")}</tbody></table></div>` : `<p class="sm mute">Bấm vào tên để xem từng lô.</p>`}</div>`;
+    ${full ? `<div class="scroll"><table><thead><tr><th>Loại</th><th>Ngày nhập</th><th class="r">SL</th><th class="r">Trước phí</th><th class="r">Thuế phí</th><th class="r">Giá vốn</th><th>Ghi trong lô</th></tr></thead><tbody>
+    ${s.rows.map((r) => `<tr><td>${SRC[r.lot.source]}</td><td>${day(r.lot.date)}</td><td class="r">${nf(r.qty)}</td><td class="r">${vnd(r.before)}</td><td class="r">${pct(r.pct)}</td><td class="r"><b>${vnd(r.unit)}</b></td><td>${esc(r.orig_name)}${r.lot.note ? `<div class="mute">${esc(r.lot.note)}</div>` : ""}</td></tr>`).join("")}</tbody></table></div>` : `<p class="sm mute">Bấm vào tên để xem từng lô.</p>`}</div>`;
 }
 
 /* ---------- Nhập / sửa lô ---------- */
 const blankItem = () => ({ product_id: "", qty: null, price: null, currency: draft?.items.at(-1)?.currency || "VND", fx: draft?.items.at(-1)?.fx || 1, orig_name: "", orig_cost: null, use_sheet: 0 });
-function newDraft() { draft = null; draft = { id: null, date: today(), tax: null, vat: null, logistic: null, alloc: "value", note: "", items: [blankItem()] }; }
+function newDraft() { draft = null; draft = { id: null, source: "NK", date: today(), tax: null, vat: null, logistic: null, alloc: "value", note: "", items: [blankItem()] }; }
 function viewForm(v) {
   if (!draft) newDraft();
   v.innerHTML = `<h1>${draft.id ? "Sửa lô " + day(draft.date) : "Nhập lô hàng"}</h1>
   <section class="card" style="display:grid;gap:12px"><div class="grid">
+    <label class="f">Loại hàng<select data-l="source">${Object.entries(SRC).map(([k, t]) => `<option value="${k}" ${k === draft.source ? "selected" : ""}>${t}</option>`).join("")}</select></label>
     <label class="f">Ngày nhập<input type="date" data-l="date" value="${draft.date}"></label>
     <label class="f">Tổng thuế cả lô (VNĐ)<input inputmode="text" data-n="tax" value="${nf(draft.tax)}" placeholder="0"></label>
     <label class="f">Trong đó VAT (nếu biết)<input inputmode="text" data-n="vat" value="${nf(draft.vat)}" placeholder="bỏ trống được"></label>
@@ -126,8 +143,13 @@ function viewForm(v) {
   v.oninput = (e) => {
     const t = e.target;
     if (t.dataset.l) draft[t.dataset.l] = t.value;
-    else if (t.dataset.n) readNum(t, (n) => (draft[t.dataset.n] = n));
-    else return;
+    if (t.dataset.l === "source") {
+      const cur = t.value === "TQ" ? "CNY" : "VND";
+      for (const it of draft.items) if (it.price == null) Object.assign(it, { currency: cur, fx: cur === "VND" ? 1 : lastFx(cur) });
+      return lines();
+    }
+    if (t.dataset.n) readNum(t, (n) => (draft[t.dataset.n] = n));
+    else if (!t.dataset.l) return;
     recalc();
   };
   v.addEventListener("focusout", (e) => {
@@ -202,7 +224,7 @@ function menu(row, all) {
   });
 }
 function choose(row, id) {
-  const i = +row.dataset.i, it = draft.items[i], last = stats.get(id)?.latest;
+  const i = +row.dataset.i, it = draft.items[i], last = (bySrc[draft.source] || stats).get(id)?.latest;
   it.product_id = id; it.orig_name = ""; it.orig_cost = null; it.use_sheet = 0;
   // Gợi ý đơn giá lần trước để đỡ gõ lại
   if (last && it.price == null) Object.assign(it, { price: last.price, currency: last.currency, fx: last.fx });
@@ -219,7 +241,8 @@ function recalc() {
     const it = draft.items[i], out = $(".out", row), note = $("[data-odd]", row);
     const x = c?.items[i];
     out.innerHTML = x ? `<span class="sm mute">Giá vốn/sp</span><b>${vnd(x.unit)}</b>` : `<span class="sm mute">Giá vốn/sp</span><b class="mute">–</b>`;
-    const prev = stats.get(it.product_id)?.rows.find((r) => r.lot.id !== draft.id);
+    const other = (r) => r.lot.id !== draft.id;
+    const prev = bySrc[draft.source].get(it.product_id)?.rows.find(other) || stats.get(it.product_id)?.rows.find(other);
     const d = x && prev ? x.unit / prev.unit - 1 : 0;
     note.hidden = Math.abs(d) < 0.15; note.className = "note" + (Math.abs(d) >= 0.4 ? " bad" : "");
     if (Math.abs(d) >= 0.4) odd++;
@@ -245,16 +268,16 @@ const differs = (it) => it.use_sheet && it.orig_cost != null;
 function viewLots(v) {
   v.innerHTML = `<div class="row sp"><h1>Các lô</h1><button class="btn" id="csv">Tải bảng có công thức (CSV)</button></div>
     <div class="grid"><input type="search" aria-label="Lọc theo sản phẩm" id="lf" placeholder="Lọc theo sản phẩm" value="${esc(lotFilter)}">
-    <select id="lo" aria-label="Loại lô">${[["", "Tất cả lô"], ["diff", "Sheet có thể tính nhầm"], ["date", "Chưa có ngày nhập"], ["note", "Cần xác nhận"]].map(([k, t]) => `<option value="${k}" ${k === lotOnly ? "selected" : ""}>${t}</option>`).join("")}</select></div><div id="ll" style="display:grid;gap:12px"></div>`;
+    <select id="lo" aria-label="Loại lô">${[["", "Tất cả lô"], ["NK", "Hàng NK"], ["TQ", "Hàng TQ"], ["diff", "Sheet có thể tính nhầm"], ["date", "Chưa có ngày nhập"], ["note", "Cần xác nhận"]].map(([k, t]) => `<option value="${k}" ${k === lotOnly ? "selected" : ""}>${t}</option>`).join("")}</select></div><div id="ll" style="display:grid;gap:12px"></div>`;
   $("#lf").oninput = (e) => { lotFilter = e.target.value; list(); };
   $("#lo").onchange = (e) => { lotOnly = e.target.value; list(); };
   $("#csv").onclick = () => act(null, () => saveFile("gia-von.csv", csv(), "text/csv"));
   const list = () => {
     const ids = lotFilter.trim() ? new Set(search(index, lotFilter)) : null;
     const lots = data.lots.map((l) => ({ l, c: calcLot(l, data.settings) }))
-      .filter(({ l, c }) => (!ids || l.items.some((i) => ids.has(i.product_id))) && (!lotOnly || { diff: () => c.items.some(differs), date: () => !l.date, note: () => /^Cần xác nhận/.test(l.note) }[lotOnly]()))
+      .filter(({ l, c }) => (!ids || l.items.some((i) => ids.has(i.product_id))) && (!lotOnly || { NK: () => l.source === "NK", TQ: () => l.source === "TQ", diff: () => c.items.some(differs), date: () => !l.date, note: () => /^Cần xác nhận/.test(l.note) }[lotOnly]()))
       .sort((a, b) => (b.l.date || "").localeCompare(a.l.date || "") || b.l.seq - a.l.seq);
-    $("#ll").innerHTML = `<p class="sm mute">${lots.length} lô</p>` + lots.map(({ l, c }) => `<article class="card" style="display:grid;gap:10px"><div class="row sp"><h2>${l.date ? day(l.date) : "Chưa rõ ngày"} <span class="sm mute">${l.source === "TQ" ? "Hàng TQ" : "Hàng NK"}</span></h2>
+    $("#ll").innerHTML = `<p class="sm mute">${lots.length} lô</p>` + lots.map(({ l, c }) => `<article class="card" style="display:grid;gap:10px"><div class="row sp"><h2>${l.date ? day(l.date) : "Chưa rõ ngày"} <span class="sm mute">${SRC[l.source]}</span></h2>
       ${canEdit() ? `<div class="row"><button class="btn s" data-e="${l.id}">Sửa</button><button class="btn s bad" data-d="${l.id}">Xoá</button></div>` : ""}</div>
       ${l.note ? `<p class="${/^Cần/.test(l.note) ? "note" : "sm mute"}">${esc(l.note)}</p>` : ""}
       <p class="sm mute">Tiền hàng ${vnd(c.goods)} · Thuế ${vnd(l.tax)} · Logistics ${vnd(l.logistic)} · Thuế phí chiếm ${pct(c.pct)} · ${ALLOC[l.alloc]}</p>
@@ -271,7 +294,7 @@ function viewLots(v) {
 function csv() {
   const cell = (x) => { const s = String(x ?? ""); return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
   const safe = (s) => (/^[=+\-@\t]/.test(s) ? "'" + s : s);
-  const out = [["Ngày nhập", "Tên hàng hoá", "Mã", "Số lượng", "Đơn giá VNĐ", "Tiền hàng", "Thuế cả lô", "Logistics cả lô", "Giá vốn đã gồm thuế phí", "% thuế phí", "Giá vốn 1 sp", "Cách chia", "Ghi chú"]];
+  const out = [["Ngày nhập", "Tên hàng hoá", "Mã", "Số lượng", "Đơn giá VNĐ", "Tiền hàng", "Thuế cả lô", "Logistics cả lô", "Giá vốn đã gồm thuế phí", "% thuế phí", "Giá vốn 1 sp", "Cách chia", "Ghi chú", "Loại hàng"]];
   const lots = [...data.lots].sort((a, b) => (a.date || "").localeCompare(b.date || "") || a.seq - b.seq);
   for (const l of lots) {
     const s = out.length + 1, e = s + l.items.length - 1;
@@ -279,7 +302,7 @@ function csv() {
     l.items.forEach((it, i) => {
       const r = s + i, p = prod(it.product_id);
       const share = l.alloc === "qty" ? `D${r}/SUM($D$${s}:$D$${e})` : l.alloc === "equal" ? `1/${l.items.length}` : `F${r}/SUM($F$${s}:$F$${e})`;
-      out.push([l.date, safe(p.name), safe(p.code), it.qty, `=F${r}/D${r}`, Math.round(amount(it)), i ? "" : Math.round(l.tax), i ? "" : Math.round(l.logistic), `=F${r}+${feeBase}*${share}`, i ? "" : `=${feeBase}/SUM(I${s}:I${e})`, differs(it) ? it.orig_cost : `=I${r}/D${r}`, i ? "" : ALLOC[l.alloc], i ? "" : safe(l.note)]);
+      out.push([l.date, safe(p.name), safe(p.code), it.qty, `=F${r}/D${r}`, Math.round(amount(it)), i ? "" : Math.round(l.tax), i ? "" : Math.round(l.logistic), `=F${r}+${feeBase}*${share}`, i ? "" : `=${feeBase}/SUM(I${s}:I${e})`, differs(it) ? it.orig_cost : `=I${r}/D${r}`, i ? "" : ALLOC[l.alloc], i ? "" : safe(l.note), SRC[l.source]]);
     });
   }
   return "\ufeff" + out.map((r) => r.map(cell).join(",")).join("\r\n");
@@ -367,4 +390,4 @@ async function viewSettings(v) {
 // Người khác vừa lưu: cập nhật kết quả tra, không vẽ lại khi đang gõ ở mục khác
 watch(async () => { if (data) { await reload(); if (tab === "tra" && $("#out")) results(); } });
 // Giữ phần đang nhập dở khi trang tự cập nhật phiên bản
-keep(() => ({ tab, q, draft }), (old) => { if (old?.tab) ({ tab, q, draft } = old); load(); });
+keep(() => ({ tab, q, src, draft }), (old) => { if (old?.tab) ({ tab, q, src = "", draft } = old); load(); });
