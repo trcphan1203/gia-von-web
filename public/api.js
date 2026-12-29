@@ -1,4 +1,10 @@
-export const isDemo = false;
+export const isDemo = false, onClaude = false;
+export const watch = () => {};
+export const keep = (_, start) => start();
+export async function saveFile(name, text, type) {
+  const a = Object.assign(document.createElement("a"), { href: URL.createObjectURL(new Blob([text], { type })), download: name });
+  a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1e4);
+}
 export async function api(method, path, body) {
   let r;
   try {

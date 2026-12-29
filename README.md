@@ -20,3 +20,7 @@ Toàn bộ công thức nằm ở `public/calc.js`.
 ## Chạy thử trên máy
 
 Tạo `.dev.vars` có dòng `ADMIN_CODE=...`, rồi `npm install`, `npm run dev`. Kiểm thử công thức: `npm test`.
+
+## Bản chạy trên Claude
+
+Dùng chung `public/`, chỉ thay `public/api.js` bằng `claude/api.js`. Dữ liệu nằm trong database của trang: `base/data` là dữ liệu gốc, `lots/*` và `products/*` là phần thêm sửa đè lên, `config/main` là cài đặt.

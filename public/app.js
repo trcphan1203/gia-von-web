@@ -1,5 +1,5 @@
 import { calcLot, buildStats, buildIndex, search, parseNum, validateLot, amount } from "./calc.js";
-import { api, isDemo } from "./api.js";
+import { api, isDemo, onClaude, saveFile, watch, keep } from "./api.js";
 
 const $ = (s, el = document) => el.querySelector(s);
 const root = $("#app");
@@ -16,6 +16,14 @@ const CUR = { VND: "VNĐ", CNY: "Tệ", USD: "USD" };
 const canEdit = () => data.me.role !== "viewer";
 const isAdmin = () => data.me.role === "admin";
 const prod = (id) => data.products.find((p) => p.id === id);
+
+// Hộp hỏi lại nằm trong trang, vì một số khung nhúng chặn confirm() của trình duyệt
+const ask = (msg, yes = "Đồng ý") => new Promise((done) => {
+  const d = document.createElement("dialog");
+  d.innerHTML = `<form method="dialog"><p>${esc(msg)}</p><div class="row" style="justify-content:flex-end"><button class="btn" value="">Huỷ</button><button class="btn main" value="1">${yes}</button></div></form>`;
+  d.onclose = () => { done(d.returnValue === "1"); d.remove(); };
+  document.body.append(d); d.showModal();
+});
 
 let tt;
 function toast(msg) { $("#toast").textContent = msg; clearTimeout(tt); tt = setTimeout(() => ($("#toast").textContent = ""), 5000); }
@@ -225,8 +233,8 @@ function recalc() {
     const errs = validateLot(lot);
     if (!lot.date && !lot.id) errs.unshift("Chưa chọn ngày nhập");
     if (errs.length) return toast(errs.join(". "));
-    if (odd && !confirm(`${odd} dòng có giá vốn lệch trên 40% so với lô trước. Vẫn lưu?`)) return;
-    if (noFee && !confirm("Lô chưa có thuế và phí logistics nào. Vẫn lưu?")) return;
+    if (odd && !(await ask(`${odd} dòng có giá vốn lệch trên 40% so với lô trước. Vẫn lưu?`, "Vẫn lưu"))) return;
+    if (noFee && !(await ask("Lô chưa có thuế và phí logistics nào. Vẫn lưu?", "Vẫn lưu"))) return;
     const { id, ...body } = lot;
     if (await act(e.target, () => api(id ? "PUT" : "POST", "lots" + (id ? "/" + id : ""), body), "Đã lưu lô hàng")) { newDraft(); tab = "lo"; load(); }
   };
@@ -240,7 +248,7 @@ function viewLots(v) {
     <select id="lo" aria-label="Loại lô">${[["", "Tất cả lô"], ["diff", "Sheet có thể tính nhầm"], ["date", "Chưa có ngày nhập"], ["note", "Cần xác nhận"]].map(([k, t]) => `<option value="${k}" ${k === lotOnly ? "selected" : ""}>${t}</option>`).join("")}</select></div><div id="ll" style="display:grid;gap:12px"></div>`;
   $("#lf").oninput = (e) => { lotFilter = e.target.value; list(); };
   $("#lo").onchange = (e) => { lotOnly = e.target.value; list(); };
-  $("#csv").onclick = () => download("gia-von.csv", csv(), "text/csv;charset=utf-8");
+  $("#csv").onclick = () => act(null, () => saveFile("gia-von.csv", csv(), "text/csv"));
   const list = () => {
     const ids = lotFilter.trim() ? new Set(search(index, lotFilter)) : null;
     const lots = data.lots.map((l) => ({ l, c: calcLot(l, data.settings) }))
@@ -255,7 +263,7 @@ function viewLots(v) {
   $("#ll").onclick = async (e) => {
     const ed = e.target.dataset.e, de = e.target.dataset.d;
     if (ed) { draft = structuredClone(data.lots.find((l) => l.id === ed)); tab = "nhap"; render(); scrollTo(0, 0); }
-    if (de && confirm("Xoá lô này? Giá vốn của các sản phẩm trong lô sẽ tính lại theo lô còn lại.") && (await act(e.target, () => api("DELETE", "lots/" + de), "Đã xoá lô"))) load();
+    if (de && (await ask("Xoá lô này? Giá vốn của các sản phẩm trong lô sẽ tính lại theo lô còn lại.", "Xoá lô")) && (await act(e.target, () => api("DELETE", "lots/" + de), "Đã xoá lô"))) load();
   };
   list();
 }
@@ -275,10 +283,6 @@ function csv() {
     });
   }
   return "\ufeff" + out.map((r) => r.map(cell).join(",")).join("\r\n");
-}
-function download(name, text, type) {
-  const a = Object.assign(document.createElement("a"), { href: URL.createObjectURL(new Blob([text], { type })), download: name });
-  a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1e4);
 }
 
 /* ---------- Sản phẩm ---------- */
@@ -312,7 +316,7 @@ function productDialog(p, done) {
   $("form", d).onsubmit = async (e) => {
     e.preventDefault();
     const f = e.target.elements, into = f.into?.value;
-    if (into && !confirm(`Gộp “${p.name}” vào “${prod(into).name}”? Các lô cũ sẽ chuyển sang sản phẩm này và không tách lại tự động được.`)) return;
+    if (into && !(await ask(`Gộp “${p.name}” vào “${prod(into).name}”? Các lô cũ sẽ chuyển sang sản phẩm này và không tách lại tự động được.`, "Gộp"))) return;
     const body = Object.fromEntries(["name", "code", "aliases", "note"].map((k) => [k, f[k].value]));
     const r = await act(e.submitter, async () => {
       const x = into ? await api("POST", `products/${p.id}/merge`, { into }) : await api(p.id ? "PUT" : "POST", "products" + (p.id ? "/" + p.id : ""), body);
@@ -333,12 +337,12 @@ async function viewSettings(v) {
     <label class="f">Số hiện to nhất khi tra<select id="hl"><option value="latest">Giá vốn lô mới nhất</option><option value="avg" ${s.headline === "avg" ? "selected" : ""}>Giá vốn bình quân các lô</option></select></label>
     <label class="f">VAT nhập khẩu<select id="vat"><option value="1">Tính vào giá vốn</option><option value="0" ${s.includeVat === false ? "selected" : ""}>Không tính (được khấu trừ)</option></select></label></div>
     <p class="sm mute">Bỏ VAT chỉ có tác dụng với lô đã điền ô “Trong đó VAT”. Hiện ${data.lots.filter((l) => l.vat != null).length}/${data.lots.length} lô có số này.</p></section>
-  <section class="card" style="display:grid;gap:12px"><h2>Người dùng</h2><div id="ul" class="scroll mute">Đang tải</div>
-    <form id="uf" class="row"><input name="name" aria-label="Tên người dùng" placeholder="Tên người dùng" required maxlength="60" style="flex:1 1 180px;width:auto"><select name="role" aria-label="Quyền" style="flex:0 1 220px;width:auto"><option value="viewer">Chỉ xem giá</option><option value="editor">Xem và nhập lô</option><option value="admin">Quản trị</option></select><button class="btn main">Tạo mã đăng nhập</button></form><div id="nc"></div></section>` : ""}
-  <section class="card row sp"><div><h2>${esc(data.me.name)}</h2><p class="sm mute">${{ admin: "Quản trị", editor: "Xem và nhập lô", viewer: "Chỉ xem giá" }[data.me.role]}</p></div><div class="row">${isAdmin() ? `<button class="btn" id="bk">Tải bản sao lưu</button>` : ""}<button class="btn" id="lo">Đăng xuất</button></div></section>`;
-  $("#lo").onclick = async (e) => { if (await act(e.target, () => api("POST", "logout", {}))) load(); };
+  ${onClaude ? `<section class="card" style="display:grid;gap:8px"><h2>Cho người khác dùng</h2><p>Bấm <b>Chia sẻ</b> (Share) ở góc trên trang rồi mời từng người. Chọn <b>Viewer</b> cho người chỉ xem giá, <b>Contributor</b> cho người nhập lô. Người nhập lô không cùng tổ chức Claude với bạn thì phải mời quyền <b>Editor</b>.</p><p class="sm mute">Đừng bật chia sẻ công khai: trang chứa toàn bộ giá nhập.</p></section>` : `<section class="card" style="display:grid;gap:12px"><h2>Người dùng</h2><div id="ul" class="scroll mute">Đang tải</div>
+    <form id="uf" class="row"><input name="name" aria-label="Tên người dùng" placeholder="Tên người dùng" required maxlength="60" style="flex:1 1 180px;width:auto"><select name="role" aria-label="Quyền" style="flex:0 1 220px;width:auto"><option value="viewer">Chỉ xem giá</option><option value="editor">Xem và nhập lô</option><option value="admin">Quản trị</option></select><button class="btn main">Tạo mã đăng nhập</button></form><div id="nc"></div></section>`}` : ""}
+  <section class="card row sp"><div><h2>${esc(data.me.name)}</h2><p class="sm mute">${{ admin: "Quản trị", editor: "Xem và nhập lô", viewer: "Chỉ xem giá" }[data.me.role]}</p></div><div class="row">${isAdmin() ? `<button class="btn" id="bk">Tải bản sao lưu</button>` : ""}${onClaude ? "" : `<button class="btn" id="out">Đăng xuất</button>`}</div></section>`;
+  if (!onClaude) $("#out").onclick = async (e) => { if (await act(e.target, () => api("POST", "logout", {}))) load(); };
   if (!isAdmin()) return;
-  $("#bk").onclick = () => { const { me, ...d } = data; download(`gia-von-${today()}.json`, JSON.stringify(d, null, 1), "application/json"); };
+  $("#bk").onclick = () => { const { me, ...d } = data; act(null, () => saveFile(`gia-von-${today()}.json`, JSON.stringify(d, null, 1), "application/json")); };
   const save = async () => { if (await act(null, () => api("PUT", "settings", { headline: $("#hl").value, includeVat: $("#vat").value === "1" }), "Đã lưu cài đặt")) load(); };
   $("#hl").onchange = save; $("#vat").onchange = save;
   if (empty) $("#imp").onchange = async (e) => {
@@ -346,11 +350,12 @@ async function viewSettings(v) {
     const r = await act(null, async () => { let d; try { d = JSON.parse(await f.text()); } catch { throw new Error("File này không đọc được"); } return api("POST", "import", d); });
     if (r) { toast(`Đã nạp ${r.products} sản phẩm, ${r.lots} lô`); tab = "tra"; load(); }
   };
+  if (onClaude) return;
   const users = async () => {
     const u = await act(null, () => api("GET", "users")); if (!u || !$("#ul")) return;
     $("#ul").innerHTML = u.length ? `<table><tbody>${u.map((x) => `<tr><td><b>${esc(x.name)}</b></td><td>${{ admin: "Quản trị", editor: "Xem và nhập lô", viewer: "Chỉ xem giá" }[x.role]}</td><td class="r"><button class="btn s bad" data-u="${x.id}">Xoá</button></td></tr>`).join("")}</tbody></table>` : "Chưa có ai ngoài quản trị.";
   };
-  $("#ul").onclick = async (e) => { const id = e.target.dataset.u; if (id && confirm("Xoá người này? Họ sẽ bị đăng xuất ngay.") && (await act(e.target, () => api("DELETE", "users/" + id)))) users(); };
+  $("#ul").onclick = async (e) => { const id = e.target.dataset.u; if (id && (await ask("Xoá người này? Họ sẽ bị đăng xuất ngay.", "Xoá")) && (await act(e.target, () => api("DELETE", "users/" + id)))) users(); };
   $("#uf").onsubmit = async (e) => {
     e.preventDefault(); const f = e.target.elements;
     const r = await act(e.submitter, () => api("POST", "users", { name: f.name.value, role: f.role.value })); if (!r) return;
@@ -359,4 +364,7 @@ async function viewSettings(v) {
   users();
 }
 
-load();
+// Người khác vừa lưu: cập nhật kết quả tra, không vẽ lại khi đang gõ ở mục khác
+watch(async () => { if (data) { await reload(); if (tab === "tra" && $("#out")) results(); } });
+// Giữ phần đang nhập dở khi trang tự cập nhật phiên bản
+keep(() => ({ tab, q, draft }), (old) => { if (old?.tab) ({ tab, q, draft } = old); load(); });
